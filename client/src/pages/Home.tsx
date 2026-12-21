@@ -314,8 +314,40 @@ export default function Home() {
 
   const removeQuestion = (id: string) => setChecklist((current) => ({ ...current, questions: current.questions.filter((q) => q.id !== id) }));
 
-  const compressPhoto = (file: File) => new Promise<string>((resolve, reject) => { const image = new Image(); const reader = new FileReader(); reader.onload = () => { image.onload = () => { const scale = Math.min(1, 1200 / image.width); const canvas = document.createElement("canvas"); canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale); canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height); resolve(canvas.toDataURL("image/jpeg", 0.72)); }; image.onerror = reject; image.src = String(reader.result); }; reader.onerror = reject; reader.readAsDataURL(file); });
-  const addPhotos = async (id: string, files: FileList | null) => { if (!files?.length) return; try { const capturedAt = new Date().toISOString(); const sources = await Promise.all(Array.from(files).slice(0, 4).map(compressPhoto)); const photos: EvidencePhoto[] = sources.map((src) => ({ src, comment: "", isPrimary: false, capturedAt })); setChecklist((current) => ({ ...current, questions: current.questions.map((question) => question.id === id ? { ...question, photos: [...(question.photos || []), ...photos].slice(0, 4) } : question) })); toast.success("Foto anexada à avaliação."); } catch { toast.error("Não foi possível adicionar esta foto."); } };
+  const compressPhoto = (file: File) => new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const source = String(reader.result);
+      const image = new Image();
+      image.onload = () => {
+        try {
+          const scale = Math.min(1, 1200 / image.width);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const context = canvas.getContext("2d");
+          if (!context) { resolve(source); return; }
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", 0.72));
+        } catch { resolve(source); }
+      };
+      image.onerror = () => resolve(source);
+      image.src = source;
+    };
+    reader.onerror = () => reject(new Error("Falha ao ler o arquivo"));
+    reader.readAsDataURL(file);
+  });
+  const addPhotos = async (id: string, files: FileList | null) => {
+    if (!files?.length) return;
+    const selected = Array.from(files).slice(0, 4);
+    try {
+      const capturedAt = new Date().toISOString();
+      const sources = await Promise.all(selected.map(compressPhoto));
+      const photos: EvidencePhoto[] = sources.map((src) => ({ src, comment: "", isPrimary: false, capturedAt }));
+      setChecklist((current) => ({ ...current, questions: current.questions.map((question) => question.id === id ? { ...question, photos: [...(question.photos || []), ...photos].slice(0, 4) } : question) }));
+      toast.success(`${photos.length} foto${photos.length === 1 ? "" : "s"} anexada${photos.length === 1 ? "" : "s"} à avaliação.`);
+    } catch { toast.error("O Chrome não conseguiu ler a foto. Tente escolher JPG ou PNG pela galeria."); }
+  };
   const removePhoto = (id: string, index: number) => setChecklist((current) => ({ ...current, questions: current.questions.map((question) => question.id === id ? { ...question, photos: (question.photos || []).filter((_, photoIndex) => photoIndex !== index) } : question) }));
   const updatePhoto = (id: string, index: number, update: Partial<EvidencePhoto>) => setChecklist((current) => ({ ...current, questions: current.questions.map((question) => question.id === id ? { ...question, photos: (question.photos || []).map((photo, photoIndex) => photoIndex === index ? { ...photo, ...update } : update.isPrimary ? { ...photo, isPrimary: false } : photo) } : question) }));
 
