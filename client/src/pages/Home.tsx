@@ -321,14 +321,14 @@ export default function Home() {
       const image = new Image();
       image.onload = () => {
         try {
-          const scale = Math.min(1, 1200 / image.width);
+          const scale = Math.min(1, 1000 / image.width);
           const canvas = document.createElement("canvas");
           canvas.width = Math.max(1, Math.round(image.width * scale));
           canvas.height = Math.max(1, Math.round(image.height * scale));
           const context = canvas.getContext("2d");
           if (!context) { resolve(source); return; }
           context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL("image/jpeg", 0.72));
+          resolve(canvas.toDataURL("image/jpeg", 0.64));
         } catch { resolve(source); }
       };
       image.onerror = () => resolve(source);
@@ -342,7 +342,8 @@ export default function Home() {
     const selected = Array.from(files).slice(0, 4);
     try {
       const capturedAt = new Date().toISOString();
-      const sources = await Promise.all(selected.map(compressPhoto));
+      const sources: string[] = [];
+      for (const file of selected) sources.push(await compressPhoto(file));
       const photos: EvidencePhoto[] = sources.map((src) => ({ src, comment: "", isPrimary: false, capturedAt }));
       setChecklist((current) => ({ ...current, questions: current.questions.map((question) => question.id === id ? { ...question, photos: [...(question.photos || []), ...photos].slice(0, 4) } : question) }));
       toast.success(`${photos.length} foto${photos.length === 1 ? "" : "s"} anexada${photos.length === 1 ? "" : "s"} à avaliação.`);
