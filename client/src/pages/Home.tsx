@@ -28,7 +28,7 @@ import * as XLSX from "xlsx";
 import * as pdfjsLib from "pdfjs-dist";
 
 type Status = "conforme" | "nao-conforme" | "nao-se-aplica" | "nao-observado" | null;
-type EvidencePhoto = { src: string; comment: string; isPrimary: boolean; capturedAt: string; latitude?: number; longitude?: number };
+type EvidencePhoto = { id?: string; src: string; comment: string; isPrimary: boolean; capturedAt: string; latitude?: number; longitude?: number };
 type Question = { id: string; text: string; weight: number; status: Status; section?: string; photos?: EvidencePhoto[] };
 
 type InspectionMeta = { responsible: string; company: string; location: string; date: string; signature: string; notes: string };
@@ -153,8 +153,11 @@ const uid = () => `q-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const normalize = (value: string) => Number(value.replace(",", ".")) || 0;
 const checklistDb = () => new Promise<IDBDatabase | null>((resolve) => {
   if (!window.indexedDB) { resolve(null); return; }
-  const request = window.indexedDB.open("cherry-checklist-db", 1);
-  request.onupgradeneeded = () => request.result.createObjectStore("app", { keyPath: "id" });
+  const request = window.indexedDB.open("cherry-checklist-db", 2);
+  request.onupgradeneeded = () => {
+    if (!request.result.objectStoreNames.contains("app")) request.result.createObjectStore("app", { keyPath: "id" });
+    if (!request.result.objectStoreNames.contains("photos")) request.result.createObjectStore("photos", { keyPath: "id" });
+  };
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => resolve(null);
 });
@@ -164,7 +167,28 @@ const readChecklistDb = async () => {
 };
 const writeChecklistDb = async (value: Checklist) => {
   const db = await checklistDb(); if (!db) return;
-  await new Promise<void>((resolve) => { const request = db.transaction("app", "readwrite").objectStore("app").put({ id: "checklist", value }); request.onsuccess = () => resolve(); request.onerror = () => resolve(); });
+  const stored = structuredClone(value) as Checklist;
+  const photoFiles: { id: string; blob: Blob }[] = [];
+  for (const question of stored.questions) {
+    for (const photo of question.photos || []) {
+      const id = photo.id || uid(); photo.id = id;
+      if (photo.src.startsWith("data:") || photo.src.startsWith("blob:")) {
+        try { photoFiles.push({ id, blob: await (await fetch(photo.src)).blob() }); photo.src = ""; } catch { /* Keep the legacy source if conversion fails. */ }
+      }
+    }
+  }
+  await new Promise<void>((resolve) => {
+    const transaction = db.transaction(["app", "photos"], "readwrite");
+    transaction.objectStore("app").put({ id: "checklist", value: stored });
+    for (const file of photoFiles) transaction.objectStore("photos").put(file);
+    transaction.oncomplete = () => resolve(); transaction.onerror = () => resolve();
+  });
+};
+const hydrateChecklistPhotos = async (value: Checklist) => {
+  const db = await checklistDb(); if (!db) return value;
+  const photos = await new Promise<any[]>((resolve) => { const request = db.transaction("photos", "readonly").objectStore("photos").getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => resolve([]); });
+  const files = new Map(photos.map((photo) => [photo.id, photo.blob]));
+  return { ...value, questions: value.questions.map((question) => ({ ...question, photos: (question.photos || []).flatMap((photo) => { const blob = photo.id ? files.get(photo.id) : null; return blob ? [{ ...photo, src: URL.createObjectURL(blob) }] : photo.src ? [photo] : []; }) })) };
 };
 const normalizeChecklist = (value: any): Checklist => ({ ...value, questions: (value.questions || []).map((question: any) => { const text = String(question.text || "").replace(/^1\.5 É realizada higienização das embalagens/, "14.2 É realizada higienização das embalagens").replace(/^14\.29 Na área de produção possui borrifadores/, "15.1 Na área de produção possui borrifadores"); return { ...question, text, section: question.section || sectionForQuestion(text), photos: (question.photos || []).map((photo: any) => typeof photo === "string" ? { src: photo, comment: "", isPrimary: false, capturedAt: new Date().toISOString() } : photo) }; }) });
 const hashPassword = async (value: string) => { const data = new TextEncoder().encode(value); const digest = await crypto.subtle.digest("SHA-256", data); return Array.from(new Uint8Array(digest)).map((item) => item.toString(16).padStart(2, "0")).join(""); };
@@ -275,10 +299,10 @@ export default function Home() {
   }, [checklist, storageReady]);
 
   useEffect(() => {
-    void readChecklistDb().then((stored) => {
+    void readChecklistDb().then(async (stored) => {
       const currentPhotoCount = checklist.questions.reduce((total, question) => total + (question.photos?.length || 0), 0);
       const storedPhotoCount = stored?.questions?.reduce((total: number, question: Question) => total + (question.photos?.length || 0), 0) || 0;
-      if (stored?.questions?.length && storedPhotoCount >= currentPhotoCount) setChecklist(normalizeChecklist(stored));
+      if (stored?.questions?.length && storedPhotoCount >= currentPhotoCount) setChecklist(normalizeChecklist(await hydrateChecklistPhotos(stored)));
       setStorageReady(true);
     });
   }, []);
