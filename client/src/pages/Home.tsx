@@ -186,6 +186,13 @@ const writeChecklistDb = async (value: Checklist) => {
     transaction.oncomplete = () => resolve(); transaction.onerror = () => resolve();
   });
 };
+const writePhotoFile = async (id: string, blob: Blob) => {
+  const db = await checklistDb(); if (!db) throw new Error("Armazenamento offline indisponível");
+  await new Promise<void>((resolve, reject) => {
+    const request = db.transaction("photos", "readwrite").objectStore("photos").put({ id, blob });
+    request.onsuccess = () => resolve(); request.onerror = () => reject(request.error || new Error("Não foi possível salvar a foto"));
+  });
+};
 const hydrateChecklistPhotos = async (value: Checklist) => {
   const db = await checklistDb(); if (!db) return value;
   const readPhoto = (id: string) => new Promise<Blob | null>((resolve) => { const request = db.transaction("photos", "readonly").objectStore("photos").get(id); request.onsuccess = () => resolve(request.result?.blob || null); request.onerror = () => resolve(null); });
@@ -352,7 +359,7 @@ export default function Home() {
 
   const removeQuestion = (id: string) => setChecklist((current) => ({ ...current, questions: current.questions.filter((q) => q.id !== id) }));
 
-  const compressPhoto = (file: File) => new Promise<string>((resolve, reject) => {
+  const compressPhoto = (file: File) => new Promise<Blob>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
       const source = String(reader.result);
@@ -364,12 +371,12 @@ export default function Home() {
           canvas.width = Math.max(1, Math.round(image.width * scale));
           canvas.height = Math.max(1, Math.round(image.height * scale));
           const context = canvas.getContext("2d");
-          if (!context) { resolve(source); return; }
+          if (!context) { resolve(file); return; }
           context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL("image/jpeg", 0.64));
-        } catch { resolve(source); }
+          canvas.toBlob((blob) => blob ? resolve(blob) : resolve(file), "image/jpeg", 0.64);
+        } catch { resolve(file); }
       };
-      image.onerror = () => resolve(source);
+      image.onerror = () => resolve(file);
       image.src = source;
     };
     reader.onerror = () => reject(new Error("Falha ao ler o arquivo"));
@@ -380,9 +387,13 @@ export default function Home() {
     const selected = Array.from(files).slice(0, 4);
     try {
       const capturedAt = new Date().toISOString();
-      const sources: string[] = [];
-      for (const file of selected) sources.push(await compressPhoto(file));
-      const photos: EvidencePhoto[] = sources.map((src) => ({ src, comment: "", isPrimary: false, capturedAt }));
+      const photos: EvidencePhoto[] = [];
+      for (const file of selected) {
+        const photoId = uid();
+        const blob = await compressPhoto(file);
+        await writePhotoFile(photoId, blob);
+        photos.push({ id: photoId, src: URL.createObjectURL(blob), comment: "", isPrimary: false, capturedAt });
+      }
       setChecklist((current) => ({ ...current, questions: current.questions.map((question) => question.id === id ? { ...question, photos: [...(question.photos || []), ...photos].slice(0, 4) } : question) }));
       toast.success(`${photos.length} foto${photos.length === 1 ? "" : "s"} anexada${photos.length === 1 ? "" : "s"} à avaliação.`);
     } catch { toast.error("O Chrome não conseguiu ler a foto. Tente escolher JPG ou PNG pela galeria."); }
