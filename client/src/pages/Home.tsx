@@ -151,9 +151,11 @@ const starter: Checklist = {
 
 const uid = () => `q-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const normalize = (value: string) => Number(value.replace(",", ".")) || 0;
+const CHECKLIST_STORAGE = "cherry-checklist-clean-v1";
+const CHECKLIST_DB = "cherry-checklist-clean-db";
 const checklistDb = () => new Promise<IDBDatabase | null>((resolve) => {
   if (!window.indexedDB) { resolve(null); return; }
-  const request = window.indexedDB.open("cherry-checklist-db", 2);
+  const request = window.indexedDB.open(CHECKLIST_DB, 1);
   request.onupgradeneeded = () => {
     if (!request.result.objectStoreNames.contains("app")) request.result.createObjectStore("app", { keyPath: "id" });
     if (!request.result.objectStoreNames.contains("photos")) request.result.createObjectStore("photos", { keyPath: "id" });
@@ -220,7 +222,7 @@ function SignaturePad({ value, onChange }: { value: string; onChange: (value: st
 export default function Home() {
   const [checklist, setChecklist] = useState<Checklist>(() => {
     try {
-      return normalizeChecklist(JSON.parse(localStorage.getItem("cherry-checklist") || "null") || starter);
+      return normalizeChecklist(JSON.parse(localStorage.getItem(CHECKLIST_STORAGE) || "null") || starter);
     } catch {
       return starter;
     }
@@ -301,9 +303,9 @@ export default function Home() {
     if (!storageReady) return;
     const lightweight = { ...checklist, questions: checklist.questions.map((question) => ({ ...question, photos: (question.photos || []).map(({ src, ...photo }) => ({ ...photo, src: "" })) })) };
     try {
-      localStorage.setItem("cherry-checklist", JSON.stringify(lightweight));
+      localStorage.setItem(CHECKLIST_STORAGE, JSON.stringify(lightweight));
     } catch {
-      try { localStorage.removeItem("cherry-checklist"); localStorage.setItem("cherry-checklist", JSON.stringify(lightweight)); } catch { /* IndexedDB mantém a cópia completa. */ }
+      try { localStorage.removeItem(CHECKLIST_STORAGE); localStorage.setItem(CHECKLIST_STORAGE, JSON.stringify(lightweight)); } catch { /* IndexedDB mantém a cópia completa. */ }
     }
     if (persistTimer.current) window.clearTimeout(persistTimer.current);
     persistTimer.current = window.setTimeout(() => { void writeChecklistDb(checklist); }, 450);
