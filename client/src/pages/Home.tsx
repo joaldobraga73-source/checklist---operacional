@@ -186,9 +186,18 @@ const writeChecklistDb = async (value: Checklist) => {
 };
 const hydrateChecklistPhotos = async (value: Checklist) => {
   const db = await checklistDb(); if (!db) return value;
-  const photos = await new Promise<any[]>((resolve) => { const request = db.transaction("photos", "readonly").objectStore("photos").getAll(); request.onsuccess = () => resolve(request.result || []); request.onerror = () => resolve([]); });
-  const files = new Map(photos.map((photo) => [photo.id, photo.blob]));
-  return { ...value, questions: value.questions.map((question) => ({ ...question, photos: (question.photos || []).flatMap((photo) => { const blob = photo.id ? files.get(photo.id) : null; return blob ? [{ ...photo, src: URL.createObjectURL(blob) }] : photo.src ? [photo] : []; }) })) };
+  const readPhoto = (id: string) => new Promise<Blob | null>((resolve) => { const request = db.transaction("photos", "readonly").objectStore("photos").get(id); request.onsuccess = () => resolve(request.result?.blob || null); request.onerror = () => resolve(null); });
+  const questions: Question[] = [];
+  for (const question of value.questions) {
+    const hydrated: EvidencePhoto[] = [];
+    for (const photo of question.photos || []) {
+      const blob = photo.id ? await readPhoto(photo.id) : null;
+      if (blob) hydrated.push({ ...photo, src: URL.createObjectURL(blob) });
+      else if (photo.src) hydrated.push(photo);
+    }
+    questions.push({ ...question, photos: hydrated });
+  }
+  return { ...value, questions };
 };
 const normalizeChecklist = (value: any): Checklist => ({ ...value, questions: (value.questions || []).map((question: any) => { const text = String(question.text || "").replace(/^1\.5 É realizada higienização das embalagens/, "14.2 É realizada higienização das embalagens").replace(/^14\.29 Na área de produção possui borrifadores/, "15.1 Na área de produção possui borrifadores"); return { ...question, text, section: question.section || sectionForQuestion(text), photos: (question.photos || []).map((photo: any) => typeof photo === "string" ? { src: photo, comment: "", isPrimary: false, capturedAt: new Date().toISOString() } : photo) }; }) });
 const hashPassword = async (value: string) => { const data = new TextEncoder().encode(value); const digest = await crypto.subtle.digest("SHA-256", data); return Array.from(new Uint8Array(digest)).map((item) => item.toString(16).padStart(2, "0")).join(""); };
@@ -242,6 +251,7 @@ export default function Home() {
   const [showPasswordChange, setShowPasswordChange] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [newPasswordConfirm, setNewPasswordConfirm] = useState("");
+  const persistTimer = useRef<number | null>(null);
 
   useEffect(() => {
     try { const saved = JSON.parse(localStorage.getItem("cherry-local-account") || "null"); setLocalAccount(saved); setAuthMode(saved ? "unlock" : "create"); setAuthPhone(saved?.phone || ""); } catch { setAuthMode("create"); } finally { setAuthReady(true); }
@@ -295,7 +305,9 @@ export default function Home() {
     } catch {
       try { localStorage.removeItem("cherry-checklist"); localStorage.setItem("cherry-checklist", JSON.stringify(lightweight)); } catch { /* IndexedDB mantém a cópia completa. */ }
     }
-    void writeChecklistDb(checklist);
+    if (persistTimer.current) window.clearTimeout(persistTimer.current);
+    persistTimer.current = window.setTimeout(() => { void writeChecklistDb(checklist); }, 450);
+    return () => { if (persistTimer.current) window.clearTimeout(persistTimer.current); };
   }, [checklist, storageReady]);
 
   useEffect(() => {
@@ -631,7 +643,7 @@ export default function Home() {
                       <button className={`answer-button notapplicable ${q.status === "nao-se-aplica" ? "selected" : ""}`} onClick={() => updateQuestion(q.id, { status: q.status === "nao-se-aplica" ? null : "nao-se-aplica" })}><Minus size={18} /> <span>Não se aplica</span></button>
                       <button className={`answer-button notobserved ${q.status === "nao-observado" ? "selected" : ""}`} onClick={() => updateQuestion(q.id, { status: q.status === "nao-observado" ? null : "nao-observado" })}><Info size={18} /> <span>Não observado</span></button>
                     </div>
-                    {q.status && <div className="question-attachments"><div className="attachment-heading"><span>Fotos da evidência</span><small>{q.photos?.length || 0}/4</small></div><div className="photo-strip">{(q.photos || []).map((photo, photoIndex) => <div className={`photo-thumb ${photo.isPrimary ? "primary-photo" : ""}`} key={`${q.id}-${photoIndex}`}><img src={photo.src} alt={`Evidência ${photoIndex + 1}`} /><button type="button" onClick={() => removePhoto(q.id, photoIndex)} aria-label="Remover foto">×</button><span>{photo.isPrimary ? "Principal" : ""}</span></div>)}<label className="add-photo"><Upload size={16} /><span>Tirar foto</span><input type="file" accept="image/*" capture="environment" hidden onChange={(event) => { addPhotos(q.id, event.target.files); event.currentTarget.value = ""; }} /></label><label className="add-photo"><FileUp size={16} /><span>Anexar foto</span><input type="file" accept="image/*" multiple hidden onChange={(event) => { addPhotos(q.id, event.target.files); event.currentTarget.value = ""; }} /></label></div>{(q.photos || []).map((photo, photoIndex) => <div className="photo-details" key={`${q.id}-details-${photoIndex}`}><input placeholder="Comentário da foto" value={photo.comment} onChange={(event) => updatePhoto(q.id, photoIndex, { comment: event.target.value })} /><button type="button" className={photo.isPrimary ? "primary-photo-button active" : "primary-photo-button"} onClick={() => updatePhoto(q.id, photoIndex, { isPrimary: !photo.isPrimary })}>{photo.isPrimary ? "Foto principal" : "Definir como principal"}</button><small>{new Date(photo.capturedAt).toLocaleString("pt-BR")}</small></div>)}<small className="attachment-note">Até 4 fotos por pergunta. Escolha tirar uma nova foto ou anexar uma da galeria.</small></div>}
+                    {q.status && <div className="question-attachments"><div className="attachment-heading"><span>Fotos da evidência</span><small>{q.photos?.length || 0}/4</small></div><div className="photo-strip">{(q.photos || []).map((photo, photoIndex) => <div className={`photo-thumb ${photo.isPrimary ? "primary-photo" : ""}`} key={`${q.id}-${photoIndex}`}><img src={photo.src} loading="lazy" decoding="async" alt={`Evidência ${photoIndex + 1}`} /><button type="button" onClick={() => removePhoto(q.id, photoIndex)} aria-label="Remover foto">×</button><span>{photo.isPrimary ? "Principal" : ""}</span></div>)}<label className="add-photo"><Upload size={16} /><span>Tirar foto</span><input type="file" accept="image/*" capture="environment" hidden onChange={(event) => { addPhotos(q.id, event.target.files); event.currentTarget.value = ""; }} /></label><label className="add-photo"><FileUp size={16} /><span>Anexar foto</span><input type="file" accept="image/*" multiple hidden onChange={(event) => { addPhotos(q.id, event.target.files); event.currentTarget.value = ""; }} /></label></div>{(q.photos || []).map((photo, photoIndex) => <div className="photo-details" key={`${q.id}-details-${photoIndex}`}><input placeholder="Comentário da foto" value={photo.comment} onChange={(event) => updatePhoto(q.id, photoIndex, { comment: event.target.value })} /><button type="button" className={photo.isPrimary ? "primary-photo-button active" : "primary-photo-button"} onClick={() => updatePhoto(q.id, photoIndex, { isPrimary: !photo.isPrimary })}>{photo.isPrimary ? "Foto principal" : "Definir como principal"}</button><small>{new Date(photo.capturedAt).toLocaleString("pt-BR")}</small></div>)}<small className="attachment-note">Até 4 fotos por pergunta. Escolha tirar uma nova foto ou anexar uma da galeria.</small></div>}
                   </article></React.Fragment>
                 ))}
                 {!checklist.questions.length && <div className="empty-state">Nenhuma pergunta cadastrada. Vá em editar estrutura para começar.</div>}
