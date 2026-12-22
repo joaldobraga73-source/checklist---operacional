@@ -225,7 +225,14 @@ function SignaturePad({ value, onChange }: { value: string; onChange: (value: st
 export default function Home() {
   const [checklist, setChecklist] = useState<Checklist>(() => {
     try {
-      return normalizeChecklist(JSON.parse(localStorage.getItem(CHECKLIST_STORAGE) || "null") || starter);
+      const raw = localStorage.getItem(CHECKLIST_STORAGE);
+      // Versões antigas podiam guardar fotos inteiras em Base64 no localStorage.
+      // Não faça JSON.parse desse registro: ele pode derrubar o Chrome antes da tela abrir.
+      if (!raw || raw.length > 500_000) {
+        if (raw) localStorage.removeItem(CHECKLIST_STORAGE);
+        return starter;
+      }
+      return normalizeChecklist(JSON.parse(raw) || starter);
     } catch {
       return starter;
     }

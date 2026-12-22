@@ -1,4 +1,4 @@
-const CACHE = "cherry-checklist-v10";
+const CACHE = "cherry-checklist-v11";
 const BASE = self.registration.scope;
 const CORE = [BASE, `${BASE}index.html`, `${BASE}manifest.json`];
 
