@@ -359,28 +359,24 @@ export default function Home() {
 
   const removeQuestion = (id: string) => setChecklist((current) => ({ ...current, questions: current.questions.filter((q) => q.id !== id) }));
 
-  const compressPhoto = (file: File) => new Promise<Blob>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const source = String(reader.result);
-      const image = new Image();
-      image.onload = () => {
-        try {
-          const scale = Math.min(1, 1000 / image.width);
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.max(1, Math.round(image.width * scale));
-          canvas.height = Math.max(1, Math.round(image.height * scale));
-          const context = canvas.getContext("2d");
-          if (!context) { resolve(file); return; }
-          context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          canvas.toBlob((blob) => blob ? resolve(blob) : resolve(file), "image/jpeg", 0.64);
-        } catch { resolve(file); }
-      };
-      image.onerror = () => resolve(file);
-      image.src = source;
+  const compressPhoto = (file: File) => new Promise<Blob>((resolve) => {
+    const source = URL.createObjectURL(file);
+    const image = new Image();
+    const finish = (blob: Blob) => { URL.revokeObjectURL(source); resolve(blob); };
+    image.onload = () => {
+      try {
+        const scale = Math.min(1, 1000 / image.width);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext("2d");
+        if (!context) { finish(file); return; }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => finish(blob || file), "image/jpeg", 0.64);
+      } catch { finish(file); }
     };
-    reader.onerror = () => reject(new Error("Falha ao ler o arquivo"));
-    reader.readAsDataURL(file);
+    image.onerror = () => finish(file);
+    image.src = source;
   });
   const addPhotos = async (id: string, files: FileList | null) => {
     if (!files?.length) return;
