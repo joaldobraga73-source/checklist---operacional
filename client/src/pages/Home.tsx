@@ -299,7 +299,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!storageReady) return;
-    const lightweight = { ...checklist, questions: checklist.questions.map((question) => ({ ...question, photos: [] })) };
+    const lightweight = { ...checklist, questions: checklist.questions.map((question) => ({ ...question, photos: (question.photos || []).map(({ src, ...photo }) => ({ ...photo, src: "" })) })) };
     try {
       localStorage.setItem("cherry-checklist", JSON.stringify(lightweight));
     } catch {
@@ -311,10 +311,10 @@ export default function Home() {
   }, [checklist, storageReady]);
 
   useEffect(() => {
-    void readChecklistDb().then(async (stored) => {
+    void hydrateChecklistPhotos(checklist).then((hydrated) => {
       const currentPhotoCount = checklist.questions.reduce((total, question) => total + (question.photos?.length || 0), 0);
-      const storedPhotoCount = stored?.questions?.reduce((total: number, question: Question) => total + (question.photos?.length || 0), 0) || 0;
-      if (stored?.questions?.length && storedPhotoCount >= currentPhotoCount) setChecklist(normalizeChecklist(await hydrateChecklistPhotos(stored)));
+      const hydratedPhotoCount = hydrated.questions.reduce((total, question) => total + (question.photos?.length || 0), 0);
+      if (hydratedPhotoCount > currentPhotoCount) setChecklist(normalizeChecklist(hydrated));
       setStorageReady(true);
     });
   }, []);
