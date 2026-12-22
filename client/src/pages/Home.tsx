@@ -169,20 +169,16 @@ const readChecklistDb = async () => {
 };
 const writeChecklistDb = async (value: Checklist) => {
   const db = await checklistDb(); if (!db) return;
-  const stored = structuredClone(value) as Checklist;
-  const photoFiles: { id: string; blob: Blob }[] = [];
-  for (const question of stored.questions) {
-    for (const photo of question.photos || []) {
-      const id = photo.id || uid(); photo.id = id;
-      if (photo.src.startsWith("data:") || photo.src.startsWith("blob:")) {
-        try { photoFiles.push({ id, blob: await (await fetch(photo.src)).blob() }); photo.src = ""; } catch { /* Keep the legacy source if conversion fails. */ }
-      }
-    }
-  }
+  const stored = {
+    ...value,
+    questions: value.questions.map((question) => ({
+      ...question,
+      photos: (question.photos || []).map(({ src, ...photo }) => ({ ...photo, src: "" })),
+    })),
+  } as Checklist;
   await new Promise<void>((resolve) => {
-    const transaction = db.transaction(["app", "photos"], "readwrite");
+    const transaction = db.transaction("app", "readwrite");
     transaction.objectStore("app").put({ id: "checklist", value: stored });
-    for (const file of photoFiles) transaction.objectStore("photos").put(file);
     transaction.oncomplete = () => resolve(); transaction.onerror = () => resolve();
   });
 };
@@ -323,7 +319,7 @@ export default function Home() {
     void hydrateChecklistPhotos(checklist).then((hydrated) => {
       const currentPhotoCount = checklist.questions.reduce((total, question) => total + (question.photos?.length || 0), 0);
       const hydratedPhotoCount = hydrated.questions.reduce((total, question) => total + (question.photos?.length || 0), 0);
-      if (hydratedPhotoCount > currentPhotoCount) setChecklist(normalizeChecklist(hydrated));
+      if (hydratedPhotoCount === currentPhotoCount) setChecklist(normalizeChecklist(hydrated));
       setStorageReady(true);
     });
   }, []);
